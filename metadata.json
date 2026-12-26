@@ -1,0 +1,6 @@
+{
+  "name": "Victory House of Worship International",
+  "description": "Official church website for Victory House of Worship International in Ikom, Cross River State, Nigeria. Find worship times, sermons, events, ministries, giving, and contact details.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

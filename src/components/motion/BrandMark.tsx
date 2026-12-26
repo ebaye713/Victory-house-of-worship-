@@ -1,0 +1,85 @@
+interface BrandMarkProps {
+  className?: string;
+}
+
+/**
+ * Refined geometric cross-and-light-ray emblem rendered inline as crisp SVG.
+ */
+export function BrandMark({ className = 'h-9 w-9' }: BrandMarkProps) {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle
+        cx="32"
+        cy="32"
+        r="26"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeOpacity="0.82"
+      />
+      <line
+        x1="32"
+        y1="26"
+        x2="16"
+        y2="13"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.48"
+        strokeLinecap="round"
+      />
+      <line
+        x1="32"
+        y1="26"
+        x2="48"
+        y2="13"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.48"
+        strokeLinecap="round"
+      />
+      <line
+        x1="32"
+        y1="26"
+        x2="15"
+        y2="39"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.34"
+        strokeLinecap="round"
+      />
+      <line
+        x1="32"
+        y1="26"
+        x2="49"
+        y2="39"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.34"
+        strokeLinecap="round"
+      />
+      <line
+        x1="32"
+        y1="12"
+        x2="32"
+        y2="52"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <line
+        x1="19"
+        y1="26"
+        x2="45"
+        y2="26"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
