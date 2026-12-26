@@ -24,6 +24,7 @@ import {
   downloadServiceIcs,
 } from '../../lib/calendarUtils';
 import {
+  formatLeadLabel,
   getBrowserNotificationPermission,
   isIOSDevice,
   isStandaloneMode,
@@ -37,9 +38,9 @@ import { PlaceholderText } from '../ui/PlaceholderText';
 import { useToast } from '../ui/Toast';
 
 const LEAD_OPTIONS: { value: LeadOffsetMinutes; label: string }[] = [
-  { value: 15, label: '15 minutes' },
-  { value: 60, label: '1 hour' },
-  { value: 1440, label: '1 day' },
+  { value: 0, label: 'At service time' },
+  { value: 15, label: '15 min before' },
+  { value: 60, label: '1 hour before' },
 ];
 
 export function ReminderModal() {
@@ -51,6 +52,7 @@ export function ReminderModal() {
     setReminderPrefsState,
     providerConfigured,
     requestSubscribeWithInterest,
+    liveStatus,
   } = useAppState();
   const { showToast } = useToast();
 
@@ -63,6 +65,7 @@ export function ReminderModal() {
   const [leadMinutes, setLeadMinutes] = useState<LeadOffsetMinutes>(
     reminderPrefs?.leadMinutes ?? siteConfig.notifications.defaultOffsetMinutes,
   );
+  const [consentChecked, setConsentChecked] = useState(false);
   const [permission, setPermission] = useState(() =>
     getBrowserNotificationPermission(),
   );
@@ -80,6 +83,7 @@ export function ReminderModal() {
     if (!reminderModalOpen) return;
     setPermission(getBrowserNotificationPermission());
     setJustSubscribed(false);
+    setConsentChecked(false);
     if (preselectedServiceId && !reminderPrefs?.subscribed) {
       setSelectedIds((prev) =>
         prev.includes(preselectedServiceId) ? prev : [...prev, preselectedServiceId],
@@ -90,7 +94,7 @@ export function ReminderModal() {
       if (event.key === 'Escape') closeReminderModal();
       if (event.key === 'Tab' && dialogRef.current) {
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+          'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
         );
         if (!focusables.length) return;
         const first = focusables[0];
@@ -115,6 +119,7 @@ export function ReminderModal() {
   };
 
   const handleEnableAlerts = async () => {
+    if (!consentChecked) return;
     if (selectedIds.length === 0) {
       showToast('Please select at least one service first.', 'error');
       return;
@@ -124,20 +129,25 @@ export function ReminderModal() {
     setPermission(result.permission);
     setSubmitting(false);
 
-    if (result.ok && result.providerConnected) {
+    if (result.ok) {
       setReminderPrefsState({
         subscribed: true,
-        providerConnected: true,
+        consentAccepted: true,
+        providerConnected: result.providerConnected,
         serviceIds: selectedIds,
         leadMinutes,
         updatedAt: new Date().toISOString(),
       });
       setJustSubscribed(true);
-      showToast('Service alerts turned on from this site.');
+      showToast(
+        result.providerConnected
+          ? 'Service alerts turned on from this site.'
+          : 'Local reminders enabled while this site or app is open.',
+      );
     } else if (result.permission === 'denied') {
       showToast('Notifications are blocked in your browser settings.', 'error');
-    } else if (result.reason === 'provider-not-configured') {
-      showToast('Push alerts are still being set up. Use the alternatives below.', 'info');
+    } else {
+      showToast('Alerts are still being set up. Use the options below.', 'info');
     }
   };
 
@@ -145,7 +155,8 @@ export function ReminderModal() {
     await unsubscribeFromSiteAlerts(allServiceIds);
     setReminderPrefsState(null);
     setJustSubscribed(false);
-    showToast('Service reminders turned off.', 'info');
+    setConsentChecked(false);
+    showToast('Service alerts turned off.', 'info');
   };
 
   const handleTestAlert = async () => {
@@ -153,8 +164,9 @@ export function ReminderModal() {
     const outcome = await sendLocalTestNotification(
       firstSvc?.title && !isPlaceholderValue(firstSvc.title)
         ? firstSvc.title
-        : siteConfig.name,
+        : 'Upcoming Service',
       leadMinutes,
+      liveStatus.isLive,
     );
     setPermission(getBrowserNotificationPermission());
     if (outcome === 'shown') {
@@ -168,7 +180,7 @@ export function ReminderModal() {
 
   const handleDownloadIcs = () => {
     if (!primaryCalendarService) return;
-    const ok = downloadServiceIcs(primaryCalendarService, leadMinutes);
+    const ok = downloadServiceIcs(primaryCalendarService, leadMinutes || 15);
     if (ok) showToast('Calendar reminder (.ics) downloaded.');
   };
 
@@ -189,7 +201,7 @@ export function ReminderModal() {
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25 }}
           onClick={closeReminderModal}
-          className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-black/78 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-md"
         >
           <motion.div
             ref={dialogRef}
@@ -215,7 +227,7 @@ export function ReminderModal() {
             <div className="pr-10">
               <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C9A45C]">
                 <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Service Reminders</span>
+                <span>Site Service Alerts</span>
               </p>
               <h2
                 id="reminder-modal-title"
@@ -224,8 +236,8 @@ export function ReminderModal() {
                 Never miss a service
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[#A8B0C2]">
-                Alerts come directly from {siteConfig.name} and open our on-site Watch Live
-                page — never YouTube&apos;s notification system.
+                Alerts come directly from {siteConfig.name} with our name and logo — opening
+                Live during services, or Services otherwise. Never from YouTube.
               </p>
             </div>
 
@@ -236,16 +248,16 @@ export function ReminderModal() {
                   <span>iPhone / iPad Notice (iOS 16.4+)</span>
                 </p>
                 <p className="mt-1.5">
-                  On iOS, web alerts require adding this site to your Home Screen first: tap{' '}
+                  On iPhone, add this site to your Home Screen first: tap{' '}
                   <Share className="inline h-3 w-3" aria-hidden="true" /> <strong>Share</strong>{' '}
                   in Safari, then choose <strong>Add to Home Screen</strong>.
                 </p>
               </div>
             )}
 
-            {/* Subscribed Success State (only shown when push provider confirmed) */}
-            {reminderPrefs?.subscribed && reminderPrefs.providerConnected ? (
-              <div className="mt-6 space-y-5 rounded-2xl border border-[#C9A45C]/35 bg-[#070B14]/70 p-6">
+            {/* Subscribed Success State */}
+            {reminderPrefs?.subscribed ? (
+              <div className="mt-6 space-y-5 rounded-2xl border border-[#C9A45C]/35 bg-[#070B14]/75 p-6">
                 <div className="flex items-start gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#C9A45C] text-[#070B14]">
                     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.8">
@@ -261,15 +273,30 @@ export function ReminderModal() {
                   </span>
                   <div>
                     <h3 className="font-display text-lg font-bold text-[#E2C685]">
-                      Reminders are active
+                      Reminders on
                     </h3>
                     <p className="mt-1 text-sm text-[#F7F5F0]/85">
-                      You&apos;ll receive alerts from Victory House of Worship International
-                      before the services you chose ({reminderPrefs.leadMinutes === 1440 ? '1 day' : reminderPrefs.leadMinutes === 60 ? '1 hour' : '15 minutes'} prior).
+                      Timing: <strong>{formatLeadLabel(reminderPrefs.leadMinutes)}</strong> for{' '}
+                      {reminderPrefs.serviceIds.length} selected{' '}
+                      {reminderPrefs.serviceIds.length === 1 ? 'service' : 'services'}.
                     </p>
+                    {!reminderPrefs.providerConnected && (
+                      <p className="mt-2 text-xs leading-relaxed text-[#A8B0C2]">
+                        Alerts are being set up for closed-browser delivery. Currently, local
+                        reminders fire while this site or installed app is open (plus when you
+                        return or refocus the tab) once real service times are published.
+                      </p>
+                    )}
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-3">
+
+                {!liveStatus.hasRealSchedule && (
+                  <p className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs text-[#E2C685]">
+                    Available once service times are published. You can send a test alert below.
+                  </p>
+                )}
+
+                <div className="flex flex-wrap gap-2.5">
                   <button
                     type="button"
                     onClick={() => void handleTestAlert()}
@@ -279,22 +306,31 @@ export function ReminderModal() {
                   </button>
                   <button
                     type="button"
+                    onClick={() =>
+                      setReminderPrefsState({ ...reminderPrefs, subscribed: false })
+                    }
+                    className="min-h-[44px] rounded-full border border-white/20 px-5 py-2 text-xs font-semibold text-white/85 hover:bg-white/10"
+                  >
+                    Edit preferences
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleTurnOff()}
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/20 px-5 py-2 text-xs font-semibold text-white/80 hover:bg-white/10"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Turn off reminders</span>
+                    <span>Turn off alerts</span>
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="mt-6 space-y-6">
+              <div className="mt-6 space-y-5">
                 {/* 1. Choose services */}
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C9A45C]">
                     1. Choose services
                   </p>
-                  <div className="mt-3 space-y-2">
+                  <div className="mt-2.5 space-y-2">
                     {serviceSchedule.map((svc) => {
                       const checked = selectedIds.includes(svc.id);
                       return (
@@ -303,7 +339,7 @@ export function ReminderModal() {
                           type="button"
                           onClick={() => toggleService(svc.id)}
                           aria-pressed={checked}
-                          className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-colors ${
+                          className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-left transition-colors ${
                             checked
                               ? 'border-[#C9A45C] bg-[#C9A45C]/12 text-[#F7F5F0]'
                               : 'border-white/12 bg-white/[0.03] text-[#A8B0C2] hover:border-white/25'
@@ -336,9 +372,9 @@ export function ReminderModal() {
                 {/* 2. Lead time */}
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C9A45C]">
-                    2. Alert me before service
+                    2. Alert timing
                   </p>
-                  <div className="mt-3 grid grid-cols-3 gap-2">
+                  <div className="mt-2.5 grid grid-cols-3 gap-2">
                     {LEAD_OPTIONS.map((opt) => {
                       const active = leadMinutes === opt.value;
                       return (
@@ -346,7 +382,7 @@ export function ReminderModal() {
                           key={opt.value}
                           type="button"
                           onClick={() => setLeadMinutes(opt.value)}
-                          className={`min-h-[44px] rounded-full border px-3 py-2 text-xs font-semibold transition-colors ${
+                          className={`min-h-[44px] rounded-full border px-3 py-2 text-[11px] font-semibold transition-colors sm:text-xs ${
                             active
                               ? 'border-[#C9A45C] bg-[#C9A45C] text-[#070B14]'
                               : 'border-white/18 text-white/80 hover:border-[#C9A45C]/50'
@@ -359,116 +395,119 @@ export function ReminderModal() {
                   </div>
                 </div>
 
-                {/* Permission feedback */}
+                {/* 3. Required consent checkbox (unticked by default) */}
+                <div className="rounded-2xl border border-[#C9A45C]/25 bg-[#070B14]/65 p-4">
+                  <label className="flex cursor-pointer items-start gap-3 text-xs leading-relaxed text-[#F7F5F0]/90">
+                    <input
+                      type="checkbox"
+                      checked={consentChecked}
+                      onChange={(e) => setConsentChecked(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#C9A45C]"
+                    />
+                    <span>
+                      I agree to receive service alerts from Victory House of Worship
+                      International on this device.
+                    </span>
+                  </label>
+                  <p className="mt-2 pl-7 text-[11px] text-[#A8B0C2]">
+                    Privacy: Your preferences stay on this device and you can turn alerts off
+                    anytime.
+                  </p>
+                </div>
+
+                {/* Permission state feedback */}
                 {permission === 'denied' && (
-                  <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-100">
-                    Notifications are currently blocked by your browser. Click the lock or
-                    tune icon beside the address bar, set Notifications to <strong>Allow</strong>,
-                    and try again.
+                  <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100">
+                    Notifications are blocked in your browser. Tap the lock icon next to the
+                    address bar, change Notifications to <strong>Allow</strong>, and try again.
                   </div>
                 )}
                 {permission === 'unsupported' && (
-                  <div className="rounded-2xl border border-white/15 bg-white/5 p-4 text-xs leading-relaxed text-[#A8B0C2]">
-                    Your current browser does not support system push alerts. Use the calendar,
-                    WhatsApp, or email alternatives below.
+                  <div className="rounded-2xl border border-white/15 bg-white/5 p-3.5 text-xs text-[#A8B0C2]">
+                    This browser does not support system alerts. Use WhatsApp, email, or
+                    calendar reminders below.
                   </div>
                 )}
 
-                {/* Primary action when provider IS configured */}
-                {providerConfigured ? (
-                  <div className="flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleEnableAlerts()}
-                      className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C9A45C] px-6 py-3 text-sm font-semibold text-[#070B14] transition-colors hover:bg-[#E2C685] disabled:opacity-60"
-                    >
-                      <Bell className="h-4 w-4" aria-hidden="true" />
-                      <span>
-                        {submitting ? 'Connecting...' : 'Turn on alerts from this site'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleTestAlert()}
-                      className="min-h-[48px] rounded-full border border-white/25 px-5 py-3 text-xs font-semibold text-white/85 hover:bg-white/10"
-                    >
-                      Send me a test alert
-                    </button>
-                  </div>
-                ) : (
-                  /* Honest unconfigured provider state with working alternatives */
-                  <div className="space-y-4 rounded-2xl border border-[#C9A45C]/30 bg-[#070B14]/75 p-5">
-                    <div>
-                      <p className="font-display text-sm font-bold text-[#E2C685]">
-                        Alerts are being set up
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed text-[#A8B0C2]">
-                        Closed-browser push alerts require connecting the church&apos;s push
-                        app ID in <code className="text-[#E2C685]">siteConfig.ts</code>. We will
-                        never claim alerts are scheduled when they are not. Until then, these
-                        options work today:
-                      </p>
-                    </div>
+                {!providerConfigured && (
+                  <p className="text-xs leading-relaxed text-[#E2C685]/90">
+                    Reminders work right now while this site or installed app is open,
+                    along with instant test alerts, calendar alarms, and WhatsApp updates.
+                  </p>
+                )}
 
-                    <div className="grid gap-2.5 sm:grid-cols-2">
+                {!liveStatus.hasRealSchedule && (
+                  <p className="text-xs text-[#A8B0C2]">
+                    Automatic scheduling: <strong>Available once service times are published.</strong>
+                  </p>
+                )}
+
+                {/* Primary Turn on alerts button — disabled until consent is checked */}
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!consentChecked || submitting || permission === 'unsupported'}
+                    onClick={() => void handleEnableAlerts()}
+                    className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C9A45C] px-6 py-3 text-sm font-bold text-[#070B14] transition-opacity hover:bg-[#E2C685] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Bell className="h-4 w-4" aria-hidden="true" />
+                    <span>{submitting ? 'Enabling...' : 'Turn on alerts'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestAlert()}
+                    className="min-h-[48px] rounded-full border border-[#C9A45C]/45 px-5 py-3 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
+                  >
+                    Send me a test alert
+                  </button>
+                </div>
+
+                {/* Secondary honest alternatives */}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <a
+                    href={whatsappReminderHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/18 px-4 py-1.5 text-xs font-semibold text-white/85 hover:border-[#C9A45C]/50"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>WhatsApp reminders</span>
+                  </a>
+                  {primaryCalendarService ? (
+                    <>
                       <button
                         type="button"
-                        onClick={() => void handleTestAlert()}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#C9A45C]/50 px-4 py-2 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
+                        onClick={handleDownloadIcs}
+                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/18 px-4 py-1.5 text-xs font-semibold text-white/85 hover:border-[#C9A45C]/50"
                       >
-                        <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Send me a test alert</span>
+                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>.ics reminder</span>
                       </button>
-
                       <a
-                        href={whatsappReminderHref}
+                        href={buildGoogleCalendarUrl(primaryCalendarService) ?? '#'}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#C9A45C] px-4 py-2 text-xs font-semibold text-[#070B14] hover:bg-[#E2C685]"
+                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/18 px-4 py-1.5 text-xs font-semibold text-white/85 hover:border-[#C9A45C]/50"
                       >
-                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>WhatsApp reminders</span>
+                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Google Calendar</span>
                       </a>
-
-                      {primaryCalendarService ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={handleDownloadIcs}
-                            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white/90 hover:bg-white/10"
-                          >
-                            <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Download .ics calendar</span>
-                          </button>
-                          <a
-                            href={buildGoogleCalendarUrl(primaryCalendarService) ?? '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white/90 hover:bg-white/10"
-                          >
-                            <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Add to Google Calendar</span>
-                          </a>
-                        </>
-                      ) : (
-                        <div className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/12 px-4 py-2 text-[11px] text-[#A8B0C2]">
-                          <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>Calendar available once times are published</span>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => requestSubscribeWithInterest('service-updates')}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white/90 hover:bg-white/10"
-                      >
-                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Email service updates</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
+                    </>
+                  ) : (
+                    <span className="inline-flex min-h-[42px] items-center gap-1.5 px-2 text-[11px] text-[#A8B0C2]">
+                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Calendar ready once times are published</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => requestSubscribeWithInterest('service-updates')}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/18 px-4 py-1.5 text-xs font-semibold text-white/85 hover:border-[#C9A45C]/50"
+                  >
+                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Email updates</span>
+                  </button>
+                </div>
               </div>
             )}
           </motion.div>

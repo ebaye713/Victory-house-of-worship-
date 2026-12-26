@@ -1,10 +1,9 @@
-import { Link } from 'react-router-dom';
 import { Radio, X } from 'lucide-react';
 import { useAppState } from '../../context/AppStateContext';
 import { useReducedMotionPref } from '../../hooks/useReducedMotionPref';
 
 export function InSiteAlertBanner() {
-  const { activeAlertBanner, dismissAlertBanner } = useAppState();
+  const { activeAlertBanner, dismissAlertBanner, scrollToSection } = useAppState();
   const reduced = useReducedMotionPref();
 
   if (!activeAlertBanner) return null;
@@ -27,14 +26,17 @@ export function InSiteAlertBanner() {
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <Link
-          to="/live"
-          onClick={dismissAlertBanner}
+        <button
+          type="button"
+          onClick={() => {
+            scrollToSection(activeAlertBanner.targetId);
+            dismissAlertBanner();
+          }}
           className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#C9A45C] px-4 py-1.5 text-xs font-semibold text-[#070B14] hover:bg-[#E2C685]"
         >
           <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Join Live</span>
-        </Link>
+          <span>{activeAlertBanner.targetId === 'live' ? 'Join Live' : 'View Services'}</span>
+        </button>
         <button
           type="button"
           onClick={dismissAlertBanner}

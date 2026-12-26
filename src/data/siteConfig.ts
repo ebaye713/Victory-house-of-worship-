@@ -1,8 +1,8 @@
-// REPLACE ALL [PLACEHOLDER] VALUES WITH VERIFIED CHURCH INFORMATION.
+// REPLACE ALL DEMO VALUES WITH VERIFIED CHURCH INFORMATION.
 
 export interface NavItem {
   label: string;
-  to: string;
+  sectionId: string;
 }
 
 export interface SocialLink {
@@ -13,47 +13,30 @@ export interface SocialLink {
 
 export interface LiveStreamConfig {
   /**
-   * YouTube Channel ID (starts with "UC...").
-   * Never invent a channel ID. Leave as the placeholder until supplied.
+   * Leave empty until the official YouTube Channel ID ("UC...") is supplied.
    */
   youtubeChannelId: string;
-  /**
-   * Optional specific YouTube video ID for a scheduled stream or replay.
-   * When set, overrides the channel live stream URL.
-   */
   manualOverrideVideoId: string;
-  /**
-   * Manual live switch:
-   * - null: derive status from verified service schedule windows (if supplied)
-   * - true: force "Live now" state across the site
-   * - false: force offline "Next service" state
-   */
   isLiveOverride: null | boolean;
-  /**
-   * Optional YouTube live chat panel (only displayed when chatEnabled is true
-   * AND manualOverrideVideoId is set).
-   */
   chatEnabled: boolean;
 }
 
 export interface NotificationsConfig {
   enabled: boolean;
-  /**
-   * Free web push provider adapter name.
-   * Set to "onesignal" once your OneSignal account is connected.
-   */
   pushProvider: '' | 'onesignal';
-  /**
-   * PUBLIC app ID only (never put REST API keys or secrets in the frontend).
-   */
   pushAppId: string;
   titleTemplate: string;
   bodyTemplate: string;
   whatsappChannelUrl: string;
-  defaultOffsetMinutes: 15 | 60 | 1440;
+  defaultOffsetMinutes: 0 | 15 | 60;
 }
 
 export interface SiteConfig {
+  /**
+   * Displays a small dismissible "Demo content" ribbon while true.
+   * Set to false once verified church details replace demo copy.
+   */
+  demoMode: boolean;
   name: string;
   shortName: string;
   address: string;
@@ -66,15 +49,7 @@ export interface SiteConfig {
   email: string;
   googleMapsDirectionsUrl: string;
   googleMapsEmbedUrl: string;
-  /**
-   * Optional HTTPS POST endpoint for the Subscribe form
-   * (e.g., Formspree, Getform, Buttondown, ConvertKit).
-   * When empty, visitors get an honest WhatsApp/Email fallback.
-   */
   subscribeEndpoint: string;
-  /**
-   * Optional HTTPS POST endpoint for the Contact form.
-   */
   contactEndpoint: string;
   live: LiveStreamConfig;
   notifications: NotificationsConfig;
@@ -89,6 +64,7 @@ const FULL_ADDRESS =
   'No. 2, off Abicco Junction, by Hunter, Ikom, Cross River State, Nigeria';
 
 export const siteConfig: SiteConfig = {
+  demoMode: false,
   name: 'Victory House of Worship International',
   shortName: 'Victory House',
   address: FULL_ADDRESS,
@@ -107,7 +83,7 @@ export const siteConfig: SiteConfig = {
   subscribeEndpoint: '',
   contactEndpoint: '',
   live: {
-    youtubeChannelId: '[YOUTUBE CHANNEL ID - TO BE SUPPLIED]',
+    youtubeChannelId: '',
     manualOverrideVideoId: '',
     isLiveOverride: null,
     chatEnabled: false,
@@ -116,34 +92,32 @@ export const siteConfig: SiteConfig = {
     enabled: true,
     pushProvider: '',
     pushAppId: '',
-    titleTemplate: '[SERVICE NAME] starts in {minutes} minutes',
-    bodyTemplate: 'Join us in person or watch live on our website.',
-    whatsappChannelUrl: '[WHATSAPP CHANNEL LINK - TO BE SUPPLIED]',
-    defaultOffsetMinutes: 60,
+    titleTemplate: '{service} — {timing}',
+    bodyTemplate: 'Join us in person in Ikom or watch live on our website.',
+    whatsappChannelUrl: '',
+    defaultOffsetMinutes: 15,
   },
   showPhotoReplaceLabels: false,
   socials: [],
   headerNav: [
-    { label: 'Home', to: '/' },
-    { label: 'About', to: '/about' },
-    { label: 'Services', to: '/services' },
-    { label: 'Sermons', to: '/sermons' },
-    { label: 'Ministries', to: '/ministries' },
-    { label: 'Events', to: '/events' },
-    { label: 'Giving', to: '/giving' },
-    { label: 'Contact', to: '/contact' },
+    { label: 'Story', sectionId: 'story' },
+    { label: 'Services', sectionId: 'services' },
+    { label: 'Sermons', sectionId: 'sermons' },
+    { label: 'Branches', sectionId: 'branches' },
+    { label: 'Contact', sectionId: 'contact' },
   ],
   footerNav: [
-    { label: 'Home', to: '/' },
-    { label: 'About Us', to: '/about' },
-    { label: 'Leadership', to: '/leadership' },
-    { label: 'Services', to: '/services' },
-    { label: 'Watch Live', to: '/live' },
-    { label: 'Sermons', to: '/sermons' },
-    { label: 'Events', to: '/events' },
-    { label: 'Ministries', to: '/ministries' },
-    { label: 'Giving', to: '/giving' },
-    { label: 'Contact', to: '/contact' },
+    { label: 'Home', sectionId: 'hero' },
+    { label: 'Watch Live', sectionId: 'live' },
+    { label: 'Our Story', sectionId: 'story' },
+    { label: 'Vision & Beliefs', sectionId: 'vision' },
+    { label: 'Leadership', sectionId: 'leadership' },
+    { label: 'Services & Calendar', sectionId: 'services' },
+    { label: 'Sermons', sectionId: 'sermons' },
+    { label: 'Branches', sectionId: 'branches' },
+    { label: 'Ministries', sectionId: 'ministries' },
+    { label: 'Giving', sectionId: 'giving' },
+    { label: 'Contact', sectionId: 'contact' },
   ],
   designerCredit: 'Designed by Ebastech',
 };

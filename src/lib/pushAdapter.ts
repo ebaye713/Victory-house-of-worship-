@@ -3,32 +3,34 @@ import { siteConfig } from '../data/siteConfig';
 /**
  * Web Push Provider Adapter (OneSignal default)
  *
- * HOW CLOSED-BROWSER SITE PUSH WORKS:
- * 1. A static frontend cannot wake a closed browser on its own.
+ * HONEST DELIVERY MODEL:
+ * 1. A static frontend cannot wake a completely closed browser on its own.
  * 2. When `siteConfig.notifications.pushProvider === 'onesignal'` and `pushAppId`
  *    is set to your PUBLIC OneSignal App ID (never REST API keys!), this adapter
- *    loads OneSignal's Web SDK v16 dynamically on user interaction.
- * 3. Chosen services and lead time (15, 60, 1440 minutes) are saved as OneSignal
- *    user tags: e.g. `service_sunday-worship=true`, `lead=60`.
- * 4. From the OneSignal dashboard, church admins schedule recurring notifications
- *    targeting those tagged segments, linking to `/live`.
- * 5. When no provider is configured yet, this adapter honestly reports
- *    `isProviderConfigured() === false` and supports local in-site notifications
- *    and immediate test alerts via the browser Notification API / service worker.
+ *    loads OneSignal's Web SDK v16 dynamically ONLY after the visitor ticks consent
+ *    and taps "Turn on alerts".
+ * 3. Chosen services and lead time (0 = at service time, 15, or 60 minutes before)
+ *    are saved as OneSignal user tags so church admins can schedule recurring alerts
+ *    targeting those segments, opening `/#live` during services or `/#services`.
+ * 4. When no push provider is configured yet, this adapter honestly reports
+ *    `isPushProviderConfigured() === false` and supports local reminders that fire
+ *    while the site or installed app is open (plus re-check on visit & tab focus),
+ *    immediate test alerts, calendar .ics alarms, and WhatsApp reminders.
  */
 
-export type LeadOffsetMinutes = 15 | 60 | 1440;
+export type LeadOffsetMinutes = 0 | 15 | 60;
 
 export interface ReminderPreferences {
   subscribed: boolean;
+  consentAccepted: boolean;
   providerConnected: boolean;
   serviceIds: string[];
   leadMinutes: LeadOffsetMinutes;
   updatedAt: string;
 }
 
-const STORAGE_KEY = 'vhwi_service_reminders_v1';
-const DEDUPE_KEY = 'vhwi_fired_alerts_v1';
+const STORAGE_KEY = 'vhwi_service_reminders_v2';
+const DEDUPE_KEY = 'vhwi_fired_alerts_v2';
 
 interface OneSignalWindow {
   OneSignalDeferred?: Array<(oneSignal: OneSignalInstance) => void>;
@@ -127,7 +129,7 @@ export function markAlertFired(alertKey: string): void {
   try {
     const raw = window.localStorage.getItem(DEDUPE_KEY);
     const list = raw ? (JSON.parse(raw) as string[]) : [];
-    const next = [...new Set([...list, alertKey])].slice(-30);
+    const next = [...new Set([...list, alertKey])].slice(-40);
     window.localStorage.setItem(DEDUPE_KEY, JSON.stringify(next));
   } catch {
     // Ignore
@@ -190,11 +192,37 @@ export async function subscribeToSiteAlerts(
   permission: 'default' | 'granted' | 'denied' | 'unsupported';
   reason?: string;
 }> {
+  // Always request permission ONLY from this explicit user gesture after consent is checked
   if (!isPushProviderConfigured()) {
+    const currentPerm = getBrowserNotificationPermission();
+    let finalPerm = currentPerm;
+    if (currentPerm === 'default') {
+      try {
+        finalPerm = await Notification.requestPermission();
+      } catch {
+        finalPerm = 'denied';
+      }
+    }
+    if (finalPerm === 'granted') {
+      saveReminderPrefs({
+        subscribed: true,
+        consentAccepted: true,
+        providerConnected: false,
+        serviceIds,
+        leadMinutes,
+        updatedAt: new Date().toISOString(),
+      });
+      return {
+        ok: true,
+        providerConnected: false,
+        permission: 'granted',
+        reason: 'local-only',
+      };
+    }
     return {
       ok: false,
       providerConnected: false,
-      permission: getBrowserNotificationPermission(),
+      permission: finalPerm,
       reason: 'provider-not-configured',
     };
   }
@@ -225,6 +253,7 @@ export async function subscribeToSiteAlerts(
 
   saveReminderPrefs({
     subscribed: true,
+    consentAccepted: true,
     providerConnected: true,
     serviceIds,
     leadMinutes,
@@ -254,9 +283,17 @@ export async function unsubscribeFromSiteAlerts(
   clearReminderPrefs();
 }
 
-export async function sendLocalTestNotification(
-  serviceName?: string,
-  leadMinutes: LeadOffsetMinutes = siteConfig.notifications.defaultOffsetMinutes,
+export function formatLeadLabel(minutes: LeadOffsetMinutes): string {
+  if (minutes === 0) return 'at service time';
+  if (minutes === 15) return '15 min before';
+  return '1 hour before';
+}
+
+export async function showServiceNotification(
+  serviceName: string,
+  leadMinutes: LeadOffsetMinutes,
+  isLiveNow: boolean,
+  tag = 'vhwi-service-alert',
 ): Promise<'shown' | 'denied' | 'unsupported'> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
@@ -270,11 +307,12 @@ export async function sendLocalTestNotification(
     return 'denied';
   }
 
-  const label = serviceName || siteConfig.name;
-  const title = siteConfig.notifications.titleTemplate
-    .replace('[SERVICE NAME]', label)
-    .replace('{minutes}', String(leadMinutes));
-  const body = siteConfig.notifications.bodyTemplate;
+  const timing = isLiveNow ? 'Live now' : formatLeadLabel(leadMinutes);
+  const title = `${siteConfig.name} — ${serviceName}`;
+  const body = isLiveNow
+    ? 'Service is live right now. Tap to join inside our website.'
+    : `Reminder (${timing}): Join us in person in Ikom or watch live on our website.`;
+  const targetUrl = isLiveNow ? '/#live' : '/#services';
 
   const reg = await registerSiteServiceWorker();
   if (reg && 'showNotification' in reg) {
@@ -282,8 +320,8 @@ export async function sendLocalTestNotification(
       body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: 'vhwi-test-alert',
-      data: { url: '/live' },
+      tag,
+      data: { url: targetUrl },
     });
     return 'shown';
   }
@@ -291,7 +329,20 @@ export async function sendLocalTestNotification(
   new Notification(title, {
     body,
     icon: '/pwa-192x192.png',
-    tag: 'vhwi-test-alert',
+    tag,
   });
   return 'shown';
+}
+
+export async function sendLocalTestNotification(
+  serviceName?: string,
+  leadMinutes: LeadOffsetMinutes = siteConfig.notifications.defaultOffsetMinutes,
+  isLiveNow = false,
+): Promise<'shown' | 'denied' | 'unsupported'> {
+  return showServiceNotification(
+    serviceName || 'Upcoming Worship Service',
+    leadMinutes,
+    isLiveNow,
+    'vhwi-test-alert',
+  );
 }

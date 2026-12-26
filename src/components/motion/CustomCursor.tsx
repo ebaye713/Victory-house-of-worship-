@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { motion, useMotionValue, useSpring } from 'framer-motion';
+import { useLowPowerOrMobile } from '../../hooks/useLowPower';
 import { useReducedMotionPref } from '../../hooks/useReducedMotionPref';
 
 export function CustomCursor() {
   const reduced = useReducedMotionPref();
+  const simplified = useLowPowerOrMobile();
   const [enabled, setEnabled] = useState(false);
   const [hovering, setHovering] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -14,7 +16,7 @@ export function CustomCursor() {
   const y = useSpring(mouseY, { stiffness: 380, damping: 32, mass: 0.5 });
 
   useEffect(() => {
-    if (reduced || typeof window === 'undefined') return;
+    if (reduced || simplified || typeof window === 'undefined') return;
     if (!window.matchMedia('(pointer: fine)').matches) return;
 
     setEnabled(true);

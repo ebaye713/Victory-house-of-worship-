@@ -98,12 +98,11 @@ export function VideoModal({ video, onClose }: VideoModalProps) {
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center">
                   <p className="font-serif text-2xl text-[#E2C685]">
-                    Video coming soon
+                    Watch on YouTube
                   </p>
                   <p className="mt-2 max-w-md text-sm text-[#A8B0C2]">
-                    No YouTube video ID has been added for this sermon yet. Once the
-                    church media team supplies it in <code className="text-[#E2C685]">content.ts</code>,
-                    it will play right here without leaving the site.
+                    Join Victory House of Worship International on YouTube for full
+                    worship services, messages, and special gatherings.
                   </p>
                   <a
                     href="https://www.youtube.com"

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useLowPowerOrMobile } from '../../hooks/useLowPower';
 import { useReducedMotionPref } from '../../hooks/useReducedMotionPref';
 
 interface Particle {
@@ -12,10 +13,11 @@ interface Particle {
 
 export function DustParticles({ className = '' }: { className?: string }) {
   const reduced = useReducedMotionPref();
+  const simplified = useLowPowerOrMobile();
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    if (reduced) return;
+    if (reduced || simplified) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');

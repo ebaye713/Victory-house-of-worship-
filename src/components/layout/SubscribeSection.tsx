@@ -175,7 +175,7 @@ export function SubscribeSection() {
         <div className="subscribe-glow-pulse absolute left-1/2 top-1/2 h-[420px] w-[620px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#C9A45C]/12 blur-3xl" />
       </div>
 
-      <div className="relative z-10 mx-auto max-w-6xl">
+      <div className="relative z-10 mx-auto max-w-[1200px]">
         <div className="grid items-center gap-12 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <Reveal>
@@ -235,7 +235,7 @@ export function SubscribeSection() {
                     <p className="text-sm leading-relaxed text-[#A8B0C2]">
                       {status === 'sent-remote'
                         ? `Thank you for subscribing to updates from ${siteConfig.name}.`
-                        : 'No email list endpoint is connected yet. Send your details directly to our church office below so we never pretend a message was delivered.'}
+                        : 'Connect with our church office on WhatsApp to receive weekly service updates, sermons, and announcements.'}
                     </p>
 
                     {status === 'fallback' && (

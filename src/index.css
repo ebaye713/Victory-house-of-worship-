@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
   --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
@@ -57,11 +57,17 @@
   line-height: 0.9;
 }
 
+.outline-text {
+  color: transparent;
+  -webkit-text-stroke: 1.15px currentColor;
+}
+
 .film-grain {
   background-image: radial-gradient(rgba(255, 255, 255, 0.06) 0.55px, transparent 0.55px);
   background-size: 3px 3px;
 }
 
+/* Shimmering gold accent word */
 @keyframes goldShimmer {
   0% {
     background-position: -180% center;
@@ -84,20 +90,79 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: goldShimmer 2.1s cubic-bezier(0.22, 1, 0.36, 1) 0.95s 1 both;
+  animation: goldShimmer 2.1s cubic-bezier(0.22, 1, 0.36, 1) 0.85s 1 both;
 }
 
-@keyframes kenBurnsSlow {
+/* Blinking gold caret for TypeWriter */
+@keyframes caretBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.gold-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 3px;
+  vertical-align: -0.1em;
+  background-color: #e2c685;
+  animation: caretBlink 0.95s steps(1, end) infinite;
+}
+
+/* Distinct Ken Burns directions per hero slide (transform-only) */
+@keyframes kbZoomInLeft {
   0% {
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale(1) translate3d(0%, 0%, 0);
   }
   100% {
-    transform: scale(1.09) translate3d(-1.4%, -0.8%, 0);
+    transform: scale(1.1) translate3d(-2%, -1%, 0);
+  }
+}
+@keyframes kbZoomOutRight {
+  0% {
+    transform: scale(1.11) translate3d(-1.5%, 0%, 0);
+  }
+  100% {
+    transform: scale(1.01) translate3d(1.6%, -0.8%, 0);
+  }
+}
+@keyframes kbPanUp {
+  0% {
+    transform: scale(1.06) translate3d(0%, 2.2%, 0);
+  }
+  100% {
+    transform: scale(1.1) translate3d(0%, -2.2%, 0);
+  }
+}
+@keyframes kbZoomInRight {
+  0% {
+    transform: scale(1) translate3d(-1%, 0.5%, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(2%, -1%, 0);
   }
 }
 
-.ken-burns-active {
-  animation: kenBurnsSlow 15s ease-out infinite alternate;
+.kb-zoom-in-left {
+  animation: kbZoomInLeft 9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+.kb-zoom-out-right {
+  animation: kbZoomOutRight 9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+.kb-pan-up {
+  animation: kbPanUp 9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+.kb-zoom-in-right {
+  animation: kbZoomInRight 9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform;
 }
 
@@ -124,7 +189,7 @@
 @keyframes eqBar {
   0%,
   100% {
-    transform: scaleY(0.24);
+    transform: scaleY(0.22);
   }
   50% {
     transform: scaleY(1);
@@ -207,10 +272,10 @@
 @keyframes subscribeGlow {
   0%,
   100% {
-    opacity: 0.38;
+    opacity: 0.36;
   }
   50% {
-    opacity: 0.68;
+    opacity: 0.66;
   }
 }
 
@@ -219,7 +284,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ken-burns-active,
+  .kb-zoom-in-left,
+  .kb-zoom-out-right,
+  .kb-pan-up,
+  .kb-zoom-in-right,
   .marquee-track,
   .eq-bar-1,
   .eq-bar-2,
@@ -229,7 +297,8 @@
   .live-dot-pulse,
   .bell-ring-once,
   .subscribe-glow-pulse,
-  .shimmer-gold-once {
+  .shimmer-gold-once,
+  .gold-caret {
     animation: none !important;
   }
   .shimmer-gold-once {

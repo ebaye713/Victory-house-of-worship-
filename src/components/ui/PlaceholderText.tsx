@@ -11,6 +11,15 @@ export function PlaceholderText({
   tone = 'dark',
   className = '',
 }: PlaceholderTextProps) {
+  const isBracketPlaceholder =
+    typeof children === 'string' &&
+    children.trim().startsWith('[') &&
+    children.trim().endsWith(']');
+
+  if (!isBracketPlaceholder) {
+    return <span className={className}>{children}</span>;
+  }
+
   const style =
     tone === 'dark'
       ? 'decoration-[#C9A45C]/65'

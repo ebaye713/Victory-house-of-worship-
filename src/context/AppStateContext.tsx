@@ -15,6 +15,7 @@ import {
   loadReminderPrefs,
   markAlertFired,
   registerSiteServiceWorker,
+  showServiceNotification,
   type ReminderPreferences,
 } from '../lib/pushAdapter';
 import { useToast } from '../components/ui/Toast';
@@ -29,11 +30,12 @@ interface AppStateContextValue {
   reminderPrefs: ReminderPreferences | null;
   setReminderPrefsState: (prefs: ReminderPreferences | null) => void;
   providerConfigured: boolean;
-  activeAlertBanner: { title: string; serviceId: string } | null;
+  activeAlertBanner: { title: string; serviceId: string; targetId: 'live' | 'services' } | null;
   dismissAlertBanner: () => void;
   subscribePreselect: SubscribeInterestId | null;
   requestSubscribeWithInterest: (interest: SubscribeInterestId) => void;
   clearSubscribePreselect: () => void;
+  scrollToSection: (sectionId: string) => void;
 }
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
@@ -50,18 +52,43 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [activeAlertBanner, setActiveAlertBanner] = useState<{
     title: string;
     serviceId: string;
+    targetId: 'live' | 'services';
   } | null>(null);
   const [subscribePreselect, setSubscribePreselect] =
     useState<SubscribeInterestId | null>(null);
 
   const providerConfigured = isPushProviderConfigured();
 
-  // Register PWA service worker once on load
-  useEffect(() => {
-    void registerSiteServiceWorker();
+  const scrollToSection = useCallback((sectionId: string) => {
+    const clean = sectionId.replace(/^#/, '');
+    const target = document.getElementById(clean);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', `#${clean}`);
+    }
   }, []);
 
-  // Re-check live window every second when real schedule times exist, or every 30s otherwise
+  useEffect(() => {
+    if (import.meta.env.PROD) {
+      void registerSiteServiceWorker();
+      return;
+    }
+    // In development, clear any stale service worker so fresh edits always load
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => undefined);
+    }
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      window.caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
+        .catch(() => undefined);
+    }
+  }, []);
+
   useEffect(() => {
     const interval = window.setInterval(() => {
       setNowMs(Date.now());
@@ -77,21 +104,65 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const liveStatus = useMemo(() => computeLiveStatus(nowMs), [nowMs]);
 
-  // Trigger honest in-site alert ONLY when a real service window is active (never fake times)
+  // Trigger honest in-site + local notification ONLY when real schedule windows match
   useEffect(() => {
-    if (!liveStatus.hasRealSchedule || !liveStatus.activeService) return;
-    const svc = liveStatus.activeService;
+    if (!liveStatus.hasRealSchedule) return;
     const todayKey = new Date(nowMs).toISOString().slice(0, 10);
-    const dedupeKey = `live-window-${svc.id}-${todayKey}`;
-    if (hasAlertFired(dedupeKey)) return;
 
-    markAlertFired(dedupeKey);
-    setActiveAlertBanner({
-      title: `${svc.title} is starting. Join live.`,
-      serviceId: svc.id,
-    });
-    showToast('Service is starting. Join live.', 'info');
-  }, [liveStatus.hasRealSchedule, liveStatus.activeService, nowMs, showToast]);
+    if (liveStatus.activeService) {
+      const svc = liveStatus.activeService;
+      const dedupeKey = `live-window-${svc.id}-${todayKey}`;
+      if (!hasAlertFired(dedupeKey)) {
+        markAlertFired(dedupeKey);
+        setActiveAlertBanner({
+          title: `${svc.title} is live now.`,
+          serviceId: svc.id,
+          targetId: 'live',
+        });
+        showToast('Service is live right now. Join inside our site.', 'info');
+        if (reminderPrefs?.subscribed && reminderPrefs.serviceIds.includes(svc.id)) {
+          void showServiceNotification(svc.title, 0, true, dedupeKey);
+        }
+      }
+      return;
+    }
+
+    if (
+      reminderPrefs?.subscribed &&
+      liveStatus.nextService &&
+      liveStatus.nextServiceStartMs
+    ) {
+      const svc = liveStatus.nextService;
+      if (!reminderPrefs.serviceIds.includes(svc.id)) return;
+      const leadMs = reminderPrefs.leadMinutes * 60 * 1000;
+      const remaining = liveStatus.nextServiceStartMs - nowMs;
+      if (remaining > 0 && remaining <= leadMs) {
+        const dedupeKey = `lead-${svc.id}-${reminderPrefs.leadMinutes}-${todayKey}`;
+        if (!hasAlertFired(dedupeKey)) {
+          markAlertFired(dedupeKey);
+          setActiveAlertBanner({
+            title: `${svc.title} starts soon.`,
+            serviceId: svc.id,
+            targetId: 'services',
+          });
+          void showServiceNotification(
+            svc.title,
+            reminderPrefs.leadMinutes,
+            false,
+            dedupeKey,
+          );
+        }
+      }
+    }
+  }, [
+    liveStatus.hasRealSchedule,
+    liveStatus.activeService,
+    liveStatus.nextService,
+    liveStatus.nextServiceStartMs,
+    nowMs,
+    reminderPrefs,
+    showToast,
+  ]);
 
   const openReminderModal = useCallback((serviceId?: string) => {
     setPreselectedServiceId(serviceId ?? serviceSchedule[0]?.id ?? null);
@@ -111,12 +182,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setSubscribePreselect(interest);
       setReminderModalOpen(false);
       window.setTimeout(() => {
-        document
-          .getElementById('subscribe')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        scrollToSection('subscribe');
       }, 120);
     },
-    [],
+    [scrollToSection],
   );
 
   const clearSubscribePreselect = useCallback(() => {
@@ -139,6 +208,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       subscribePreselect,
       requestSubscribeWithInterest,
       clearSubscribePreselect,
+      scrollToSection,
     }),
     [
       liveStatus,
@@ -154,6 +224,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       subscribePreselect,
       requestSubscribeWithInterest,
       clearSubscribePreselect,
+      scrollToSection,
     ],
   );
 

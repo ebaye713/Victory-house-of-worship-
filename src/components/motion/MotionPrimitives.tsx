@@ -13,6 +13,8 @@ import {
   useSpring,
   useTransform,
 } from 'framer-motion';
+import { useElementScrollProgress } from '../../hooks/useElementScrollProgress';
+import { useLowPowerOrMobile } from '../../hooks/useLowPower';
 import { useReducedMotionPref } from '../../hooks/useReducedMotionPref';
 
 export const EDITORIAL_EASE = [0.22, 1, 0.36, 1] as const;
@@ -34,16 +36,8 @@ export function Reveal({
 
   return (
     <motion.div
-      initial={
-        reduced
-          ? { opacity: 0 }
-          : { opacity: 0, y, filter: 'blur(4px)' }
-      }
-      whileInView={
-        reduced
-          ? { opacity: 1 }
-          : { opacity: 1, y: 0, filter: 'blur(0px)' }
-      }
+      initial={reduced ? { opacity: 0 } : { opacity: 0, y }}
+      whileInView={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
       viewport={{ once: true, amount: 0.16 }}
       transition={{ duration: reduced ? 0.3 : 0.72, delay, ease: EDITORIAL_EASE }}
       className={className}
@@ -99,16 +93,20 @@ export function Parallax({
   className = '',
 }: ParallaxProps) {
   const reduced = useReducedMotionPref();
+  const simplified = useLowPowerOrMobile();
   const ref = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ['start end', 'end start'],
-  });
-  const y = useTransform(scrollYProgress, [0, 1], [-offset, offset]);
+  const progress = useElementScrollProgress(
+    ref,
+    'enter-exit',
+    !reduced && !simplified,
+  );
+  const y = useTransform(progress, [0, 1], [-offset, offset]);
 
   return (
     <div ref={ref} className={className}>
-      <motion.div style={reduced ? undefined : { y }}>{children}</motion.div>
+      <motion.div style={reduced || simplified ? undefined : { y }}>
+        {children}
+      </motion.div>
     </div>
   );
 }
@@ -191,11 +189,12 @@ export function SpotlightCard({
   variant = 'dark',
 }: SpotlightCardProps) {
   const reduced = useReducedMotionPref();
+  const simplified = useLowPowerOrMobile();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 50, y: 50, active: false });
 
   const handleMove = (event: MouseEvent<HTMLDivElement>) => {
-    if (reduced || !ref.current) return;
+    if (reduced || simplified || !ref.current) return;
     const rect = ref.current.getBoundingClientRect();
     setPos({
       x: ((event.clientX - rect.left) / rect.width) * 100,
@@ -219,11 +218,11 @@ export function SpotlightCard({
       ref={ref}
       onMouseMove={handleMove}
       onMouseLeave={() => setPos((prev) => ({ ...prev, active: false }))}
-      className={`group relative overflow-hidden rounded-3xl transition-all duration-300 ${
-        reduced ? '' : 'hover:-translate-y-1'
+      className={`group relative overflow-hidden rounded-3xl transition-transform duration-300 ${
+        reduced || simplified ? '' : 'hover:-translate-y-1'
       } ${surface} ${className}`}
     >
-      {!reduced && (
+      {!reduced && !simplified && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"

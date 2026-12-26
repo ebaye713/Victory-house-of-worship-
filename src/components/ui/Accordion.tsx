@@ -12,10 +12,17 @@ export interface AccordionEntry {
 interface AccordionProps {
   items: AccordionEntry[];
   tone?: 'dark' | 'light';
+  defaultOpenFirst?: boolean;
 }
 
-export function Accordion({ items, tone = 'light' }: AccordionProps) {
-  const [openId, setOpenId] = useState<string | null>(items[0]?.id ?? null);
+export function Accordion({
+  items,
+  tone = 'light',
+  defaultOpenFirst = false,
+}: AccordionProps) {
+  const [openId, setOpenId] = useState<string | null>(
+    defaultOpenFirst ? (items[0]?.id ?? null) : null,
+  );
 
   const border = tone === 'dark' ? 'border-[#C9A45C]/20' : 'border-[#0F141F]/12';
   const titleColor = tone === 'dark' ? 'text-[#F7F5F0]' : 'text-[#0F141F]';

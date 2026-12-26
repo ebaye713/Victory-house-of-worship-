@@ -88,7 +88,7 @@ export function AudioPlayer({ sermon, onClose }: AudioPlayerProps) {
         />
       )}
 
-      <div className="mx-auto flex max-w-7xl flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
+      <div className="mx-auto flex max-w-[1200px] flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
         <div className="flex min-w-0 items-center gap-4">
           <button
             type="button"
@@ -153,7 +153,7 @@ export function AudioPlayer({ sermon, onClose }: AudioPlayerProps) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3 text-xs text-white/75">
-            <span>[AUDIO FILE URL NEEDED — add MP3 link in src/data/content.ts]</span>
+            <span>Request full sermon audio</span>
             <a
               href={whatsappRequest}
               target="_blank"

@@ -30,7 +30,7 @@ export function MapEmbed({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
               {siteConfig.address}
             </p>
             <p className="mt-1 text-xs text-[#A8B0C2]">
-              Tap below to load the interactive Google Map on demand.
+              Visit our main sanctuary in the heart of Ikom, Cross River State.
             </p>
             <button
               type="button"

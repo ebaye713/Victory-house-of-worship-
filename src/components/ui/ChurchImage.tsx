@@ -21,6 +21,13 @@ const ASPECT_MAP = {
   '16/10': 'aspect-[16/10]',
 } as const;
 
+const DIMS_MAP = {
+  '16/9': { width: 1280, height: 720 },
+  '4/3': { width: 960, height: 720 },
+  '3/4': { width: 720, height: 960 },
+  '16/10': { width: 1120, height: 700 },
+} as const;
+
 export function ChurchImage({
   imageKey,
   className = '',
@@ -36,34 +43,39 @@ export function ChurchImage({
   const [loaded, setLoaded] = useState(false);
 
   const aspect = aspectClass ?? ASPECT_MAP[asset.aspectRatio];
+  const dims = DIMS_MAP[asset.aspectRatio];
 
   return (
     <figure
-      className={`group relative overflow-hidden bg-[#121212] ${roundedClass} ${aspect} ${className}`}
+      className={`group relative overflow-hidden bg-[#0D1424] ${roundedClass} ${aspect} ${className}`}
     >
       {!failed ? (
         <img
           src={asset.src}
           alt={asset.alt}
+          width={dims.width}
+          height={dims.height}
+          sizes="(max-width: 767px) 100vw, (max-width: 1200px) 50vw, 600px"
           loading={priority ? 'eager' : 'lazy'}
           decoding={priority ? 'sync' : 'async'}
+          fetchPriority={priority ? 'high' : 'auto'}
           referrerPolicy="no-referrer"
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
-          className={`h-full w-full object-cover ${asset.objectPosition ?? 'object-center'} transition-all duration-700 ease-out group-hover:scale-[1.05] ${
+          className={`h-full w-full object-cover ${asset.objectPosition ?? 'object-center'} transition-transform duration-700 ease-out group-hover:scale-[1.04] ${
             grayscaleHover ? 'grayscale contrast-[1.06] group-hover:grayscale-0' : ''
           } ${loaded ? 'opacity-100' : 'opacity-0'} ${imgClassName}`}
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#1A1A1A] via-[#0C0C0C] to-black p-6 text-center">
-          <BrandMark className="h-10 w-10 text-white/45" />
-          <p className="mt-3 max-w-xs text-xs text-white/60">{asset.caption}</p>
+        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#121C33] via-[#0D1424] to-[#070B14] p-6 text-center">
+          <BrandMark className="h-10 w-10 text-[#C9A45C]/55" />
+          <p className="mt-3 max-w-xs text-xs text-white/65">{asset.caption}</p>
         </div>
       )}
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/48 via-transparent to-black/10"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/10"
       />
 
       {siteConfig.showPhotoReplaceLabels && !hideReplaceTag && (
