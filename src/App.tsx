@@ -9,6 +9,8 @@ import { CustomCursor } from './components/motion/CustomCursor';
 import { ScrollProgressBar } from './components/motion/MotionPrimitives';
 import { Preloader } from './components/motion/Preloader';
 import { InSiteAlertBanner } from './components/reminders/InSiteAlertBanner';
+import { RingingAlertOverlay } from './components/reminders/RingingAlertOverlay';
+import { InstallAppBanner } from './components/ui/InstallAppBanner';
 import { LazySection } from './components/ui/LazySection';
 import { OfflineIndicator } from './components/ui/OfflineIndicator';
 import { ToastProvider } from './components/ui/Toast';
@@ -159,6 +161,8 @@ function SinglePageShell() {
         <Footer />
       </LazySection>
 
+      <InstallAppBanner />
+      <RingingAlertOverlay />
       <LazyReminderModalGate />
     </div>
   );

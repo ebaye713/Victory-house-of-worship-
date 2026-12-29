@@ -1,21 +1,17 @@
+import { serviceSchedule } from '../data/content';
 import { siteConfig } from '../data/siteConfig';
+import {
+  clearAllRemindersDb,
+  getFiredKeysFromDb,
+  getStoredPrefsFromDb,
+  markFiredKeyInDb,
+  replaceRecurringReminders,
+  saveStoredPrefsToDb,
+} from './remindersDb';
+import { buildRecurringReminderRecords } from './reminderScheduler';
 
 /**
- * Web Push Provider Adapter (OneSignal default)
- *
- * HONEST DELIVERY MODEL:
- * 1. A static frontend cannot wake a completely closed browser on its own.
- * 2. When `siteConfig.notifications.pushProvider === 'onesignal'` and `pushAppId`
- *    is set to your PUBLIC OneSignal App ID (never REST API keys!), this adapter
- *    loads OneSignal's Web SDK v16 dynamically ONLY after the visitor ticks consent
- *    and taps "Turn on alerts".
- * 3. Chosen services and lead time (0 = at service time, 15, or 60 minutes before)
- *    are saved as OneSignal user tags so church admins can schedule recurring alerts
- *    targeting those segments, opening `/#live` during services or `/#services`.
- * 4. When no push provider is configured yet, this adapter honestly reports
- *    `isPushProviderConfigured() === false` and supports local reminders that fire
- *    while the site or installed app is open (plus re-check on visit & tab focus),
- *    immediate test alerts, calendar .ics alarms, and WhatsApp reminders.
+ * Web Push Provider Adapter (OneSignal default) + IndexedDB local scheduler integration.
  */
 
 export type LeadOffsetMinutes = 0 | 15 | 60;
@@ -26,11 +22,13 @@ export interface ReminderPreferences {
   providerConnected: boolean;
   serviceIds: string[];
   leadMinutes: LeadOffsetMinutes;
+  ringSound?: boolean;
   updatedAt: string;
 }
 
 const STORAGE_KEY = 'vhwi_service_reminders_v2';
 const DEDUPE_KEY = 'vhwi_fired_alerts_v2';
+const VIBRATE_PATTERN = [400, 180, 400, 180, 600];
 
 interface OneSignalWindow {
   OneSignalDeferred?: Array<(oneSignal: OneSignalInstance) => void>;
@@ -98,15 +96,36 @@ export function loadReminderPrefs(): ReminderPreferences | null {
   }
 }
 
+export async function loadReminderPrefsAsync(): Promise<ReminderPreferences | null> {
+  const fromDb = await getStoredPrefsFromDb();
+  if (fromDb) return fromDb;
+  return loadReminderPrefs();
+}
+
 export function saveReminderPrefs(prefs: ReminderPreferences): void {
+  const normalized: ReminderPreferences = {
+    ...prefs,
+    ringSound: prefs.ringSound ?? true,
+  };
+  void saveStoredPrefsToDb(normalized);
+  if (normalized.subscribed) {
+    const records = buildRecurringReminderRecords(
+      serviceSchedule,
+      normalized.serviceIds,
+      normalized.leadMinutes,
+      normalized.ringSound ?? true,
+    );
+    void replaceRecurringReminders(records);
+  }
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
   } catch {
-    // Storage unavailable (private mode or blocked); fail gracefully
+    // Storage unavailable; IndexedDB still holds the record
   }
 }
 
 export function clearReminderPrefs(): void {
+  void clearAllRemindersDb();
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
@@ -125,11 +144,18 @@ export function hasAlertFired(alertKey: string): boolean {
   }
 }
 
+export async function hasAlertFiredAsync(alertKey: string): Promise<boolean> {
+  const dbKeys = await getFiredKeysFromDb();
+  if (dbKeys.includes(alertKey)) return true;
+  return hasAlertFired(alertKey);
+}
+
 export function markAlertFired(alertKey: string): void {
+  void markFiredKeyInDb(alertKey);
   try {
     const raw = window.localStorage.getItem(DEDUPE_KEY);
     const list = raw ? (JSON.parse(raw) as string[]) : [];
-    const next = [...new Set([...list, alertKey])].slice(-40);
+    const next = [...new Set([...list, alertKey])].slice(-80);
     window.localStorage.setItem(DEDUPE_KEY, JSON.stringify(next));
   } catch {
     // Ignore
@@ -141,7 +167,23 @@ export async function registerSiteServiceWorker(): Promise<ServiceWorkerRegistra
     return null;
   }
   try {
-    return await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    // Register Periodic Background Sync as a best-effort extra where supported
+    const withPeriodic = reg as ServiceWorkerRegistration & {
+      periodicSync?: {
+        register: (tag: string, options: { minInterval: number }) => Promise<void>;
+      };
+    };
+    if (withPeriodic.periodicSync?.register) {
+      try {
+        await withPeriodic.periodicSync.register('vhwi-service-alert-check', {
+          minInterval: 15 * 60 * 1000,
+        });
+      } catch {
+        // Permission or browser policy declined periodic sync; best-effort only
+      }
+    }
+    return reg;
   } catch {
     return null;
   }
@@ -186,13 +228,14 @@ export async function subscribeToSiteAlerts(
   serviceIds: string[],
   leadMinutes: LeadOffsetMinutes,
   allServiceIds: string[],
+  ringSound = true,
 ): Promise<{
   ok: boolean;
   providerConnected: boolean;
   permission: 'default' | 'granted' | 'denied' | 'unsupported';
   reason?: string;
 }> {
-  // Always request permission ONLY from this explicit user gesture after consent is checked
+  // Ask for notification permission ONLY from this explicit user gesture after consent is checked
   if (!isPushProviderConfigured()) {
     const currentPerm = getBrowserNotificationPermission();
     let finalPerm = currentPerm;
@@ -204,14 +247,17 @@ export async function subscribeToSiteAlerts(
       }
     }
     if (finalPerm === 'granted') {
-      saveReminderPrefs({
+      const prefs: ReminderPreferences = {
         subscribed: true,
         consentAccepted: true,
         providerConnected: false,
         serviceIds,
         leadMinutes,
+        ringSound,
         updatedAt: new Date().toISOString(),
-      });
+      };
+      saveReminderPrefs(prefs);
+      void registerSiteServiceWorker();
       return {
         ok: true,
         providerConnected: false,
@@ -257,6 +303,7 @@ export async function subscribeToSiteAlerts(
     providerConnected: true,
     serviceIds,
     leadMinutes,
+    ringSound,
     updatedAt: new Date().toISOString(),
   });
 
@@ -310,28 +357,51 @@ export async function showServiceNotification(
   const timing = isLiveNow ? 'Live now' : formatLeadLabel(leadMinutes);
   const title = `${siteConfig.name} — ${serviceName}`;
   const body = isLiveNow
-    ? 'Service is live right now. Tap to join inside our website.'
-    : `Reminder (${timing}): Join us in person in Ikom or watch live on our website.`;
-  const targetUrl = isLiveNow ? '/#live' : '/#services';
+    ? 'Service is starting. Join Live inside our app.'
+    : `Reminder (${timing}): Tap to join live or view service details.`;
 
-  const reg = await registerSiteServiceWorker();
-  if (reg && 'showNotification' in reg) {
-    await reg.showNotification(title, {
-      body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
-      tag,
-      data: { url: targetUrl },
-    });
-    return 'shown';
-  }
-
-  new Notification(title, {
+  const richOptions = {
     body,
     icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
     tag,
-  });
-  return 'shown';
+    renotify: true,
+    requireInteraction: true,
+    vibrate: VIBRATE_PATTERN,
+    actions: [
+      { action: 'join-live', title: 'Join Live' },
+      { action: 'dismiss', title: 'Dismiss' },
+    ],
+    data: { url: '/#live' },
+  } as NotificationOptions;
+
+  try {
+    const reg = await registerSiteServiceWorker();
+    if (reg && 'showNotification' in reg) {
+      await reg.showNotification(title, richOptions);
+      return 'shown';
+    }
+  } catch {
+    // Fallback to window Notification below
+  }
+
+  try {
+    const note = new Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag,
+      requireInteraction: true,
+    });
+    note.onclick = () => {
+      window.focus();
+      const target = document.getElementById('live');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      note.close();
+    };
+    return 'shown';
+  } catch {
+    return 'unsupported';
+  }
 }
 
 export async function sendLocalTestNotification(

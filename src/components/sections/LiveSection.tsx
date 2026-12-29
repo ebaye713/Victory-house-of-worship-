@@ -7,10 +7,12 @@ import {
   Play,
   Radio,
   Share2,
+  WifiOff,
 } from 'lucide-react';
 import { churchImages } from '../../data/images';
 import { siteConfig } from '../../data/siteConfig';
 import { useAppState } from '../../context/AppStateContext';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   formatCountdown,
   getEmbedSource,
@@ -27,14 +29,16 @@ import { NotifyButton } from '../reminders/NotifyButton';
 import { useToast } from '../ui/Toast';
 
 export function LiveSection() {
-  const { liveStatus, nowMs } = useAppState();
+  const { liveStatus, liveTriggeredByAlert, nowMs } = useAppState();
+  const isOnline = useOnlineStatus();
   const { showToast } = useToast();
   const [playerActive, setPlayerActive] = useState(false);
   const [theatreMode, setTheatreMode] = useState(false);
   const [iframeFailed, setIframeFailed] = useState(false);
 
+  const isLiveNow = liveStatus.isLive || liveTriggeredByAlert;
   const embed = getEmbedSource();
-  const showChat = hasConfiguredLiveChat(embed.videoIdForChat);
+  const showChat = isOnline && hasConfiguredLiveChat(embed.videoIdForChat);
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/#live`;
@@ -72,10 +76,15 @@ export function LiveSection() {
         <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
           <div>
             <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.22em] text-[#C9A45C]">
-              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {liveStatus.isLive ? 'On Air Right Now' : 'Online Sanctuary'}
-              </span>
+              {isLiveNow ? (
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="live-dot-pulse absolute inset-0 rounded-full bg-red-500" />
+                  <span className="relative h-2.5 w-2.5 rounded-full bg-red-500" />
+                </span>
+              ) : (
+                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{isLiveNow ? 'Live now' : 'Online Sanctuary'}</span>
             </p>
             <LineReveal className="mt-3">
               <h2 className="font-serif text-4xl font-medium leading-tight md:text-6xl">
@@ -83,11 +92,13 @@ export function LiveSection() {
               </h2>
             </LineReveal>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#A8B0C2]">
-              {liveStatus.isLive
-                ? 'Our worship service is live right now. Worship together with our church family.'
-                : liveStatus.nextServiceStartMs
-                  ? `Next service begins in ${formatCountdown(liveStatus.nextServiceStartMs, nowMs)}. Join us in person in Ikom or online.`
-                  : 'Join our worship services online from anywhere in the world.'}
+              {!isOnline
+                ? 'Streaming needs internet. Reconnect to watch the live broadcast.'
+                : isLiveNow
+                  ? 'Our worship service is live right now. Worship together with our church family.'
+                  : liveStatus.nextServiceStartMs
+                    ? `Next service begins in ${formatCountdown(liveStatus.nextServiceStartMs, nowMs)}. Join us in person in Ikom or online.`
+                    : 'Join our worship services online from anywhere in the world.'}
             </p>
           </div>
 
@@ -129,7 +140,18 @@ export function LiveSection() {
               }`}
             >
               <div className="relative aspect-[16/9] w-full">
-                {embed.kind === 'unconfigured' ? (
+                {!isOnline ? (
+                  <div className="flex h-full w-full flex-col items-center justify-center bg-[#070B14] p-8 text-center">
+                    <WifiOff className="h-10 w-10 text-[#E2C685]" aria-hidden="true" />
+                    <h3 className="mt-4 font-serif text-2xl text-[#F7F5F0]">
+                      Streaming needs internet
+                    </h3>
+                    <p className="mt-2 max-w-md text-sm text-[#A8B0C2]">
+                      Connect to mobile data or Wi-Fi to watch the live broadcast. Saved
+                      pages and service info remain available offline.
+                    </p>
+                  </div>
+                ) : embed.kind === 'unconfigured' ? (
                   <div className="relative flex h-full w-full flex-col items-center justify-center p-8 text-center">
                     <img
                       src={churchImages.heroSanctuary.src}

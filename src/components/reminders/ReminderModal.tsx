@@ -4,11 +4,14 @@ import {
   Bell,
   Calendar,
   Check,
+  Clock,
   Mail,
   MessageCircle,
   Share,
   Smartphone,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { serviceSchedule } from '../../data/content';
@@ -28,11 +31,13 @@ import {
   getBrowserNotificationPermission,
   isIOSDevice,
   isStandaloneMode,
+  saveReminderPrefs,
   sendLocalTestNotification,
   subscribeToSiteAlerts,
   unsubscribeFromSiteAlerts,
   type LeadOffsetMinutes,
 } from '../../lib/pushAdapter';
+import { playSingleChimeTest, unlockChimeAudio } from '../../lib/ringAudio';
 import { EDITORIAL_EASE } from '../motion/MotionPrimitives';
 import { PlaceholderText } from '../ui/PlaceholderText';
 import { useToast } from '../ui/Toast';
@@ -52,6 +57,7 @@ export function ReminderModal() {
     setReminderPrefsState,
     providerConfigured,
     requestSubscribeWithInterest,
+    scheduleTestInOneMinute,
     liveStatus,
   } = useAppState();
   const { showToast } = useToast();
@@ -64,6 +70,9 @@ export function ReminderModal() {
   );
   const [leadMinutes, setLeadMinutes] = useState<LeadOffsetMinutes>(
     reminderPrefs?.leadMinutes ?? siteConfig.notifications.defaultOffsetMinutes,
+  );
+  const [ringSound, setRingSound] = useState<boolean>(
+    reminderPrefs?.ringSound ?? true,
   );
   const [consentChecked, setConsentChecked] = useState(false);
   const [permission, setPermission] = useState(() =>
@@ -84,6 +93,7 @@ export function ReminderModal() {
     setPermission(getBrowserNotificationPermission());
     setJustSubscribed(false);
     setConsentChecked(false);
+    setRingSound(reminderPrefs?.ringSound ?? true);
     if (preselectedServiceId && !reminderPrefs?.subscribed) {
       setSelectedIds((prev) =>
         prev.includes(preselectedServiceId) ? prev : [...prev, preselectedServiceId],
@@ -110,12 +120,37 @@ export function ReminderModal() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [reminderModalOpen, preselectedServiceId, reminderPrefs?.subscribed, closeReminderModal]);
+  }, [
+    reminderModalOpen,
+    preselectedServiceId,
+    reminderPrefs?.subscribed,
+    reminderPrefs?.ringSound,
+    closeReminderModal,
+  ]);
 
   const toggleService = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
+  };
+
+  const handleToggleRingSound = () => {
+    const next = !ringSound;
+    setRingSound(next);
+    if (reminderPrefs) {
+      const updated = { ...reminderPrefs, ringSound: next, updatedAt: new Date().toISOString() };
+      saveReminderPrefs(updated);
+      setReminderPrefsState(updated);
+    }
+  };
+
+  const handleTestRing = async () => {
+    const ok = await playSingleChimeTest();
+    if (ok) {
+      showToast('Playing test chime.');
+    } else {
+      showToast('Turn up your device volume to hear the chime.', 'info');
+    }
   };
 
   const handleEnableAlerts = async () => {
@@ -125,7 +160,14 @@ export function ReminderModal() {
       return;
     }
     setSubmitting(true);
-    const result = await subscribeToSiteAlerts(selectedIds, leadMinutes, allServiceIds);
+    // Unlock chime playback directly inside the user gesture
+    await unlockChimeAudio();
+    const result = await subscribeToSiteAlerts(
+      selectedIds,
+      leadMinutes,
+      allServiceIds,
+      ringSound,
+    );
     setPermission(result.permission);
     setSubmitting(false);
 
@@ -136,18 +178,19 @@ export function ReminderModal() {
         providerConnected: result.providerConnected,
         serviceIds: selectedIds,
         leadMinutes,
+        ringSound,
         updatedAt: new Date().toISOString(),
       });
       setJustSubscribed(true);
       showToast(
         result.providerConnected
           ? 'Service alerts turned on from this site.'
-          : 'Local reminders enabled while this site or app is open.',
+          : 'Local reminders saved for Africa/Lagos time.',
       );
     } else if (result.permission === 'denied') {
       showToast('Notifications are blocked in your browser settings.', 'error');
     } else {
-      showToast('Alerts are still being set up. Use the options below.', 'info');
+      showToast('Alerts are being set up. Use the options below.', 'info');
     }
   };
 
@@ -160,6 +203,7 @@ export function ReminderModal() {
   };
 
   const handleTestAlert = async () => {
+    await unlockChimeAudio();
     const firstSvc = serviceSchedule.find((s) => selectedIds.includes(s.id));
     const outcome = await sendLocalTestNotification(
       firstSvc?.title && !isPlaceholderValue(firstSvc.title)
@@ -178,6 +222,16 @@ export function ReminderModal() {
     }
   };
 
+  const handleTestInOneMinute = async () => {
+    await unlockChimeAudio();
+    const firstSvc = serviceSchedule.find((s) => selectedIds.includes(s.id)) ?? serviceSchedule[0];
+    const title =
+      firstSvc?.title && !isPlaceholderValue(firstSvc.title)
+        ? firstSvc.title
+        : 'Upcoming Service';
+    await scheduleTestInOneMinute(firstSvc?.id ?? 'test-service', title, ringSound);
+  };
+
   const handleDownloadIcs = () => {
     if (!primaryCalendarService) return;
     const ok = downloadServiceIcs(primaryCalendarService, leadMinutes || 15);
@@ -191,6 +245,34 @@ export function ReminderModal() {
     : buildWhatsAppUrl(
         `Hello ${siteConfig.name}, please add me to service reminders so I never miss a gathering or live stream.`,
       );
+
+  const ringControls = (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/12 bg-[#070B14]/65 px-4 py-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={ringSound}
+        onClick={handleToggleRingSound}
+        className="inline-flex min-h-[38px] items-center gap-2.5 text-xs font-semibold text-[#F7F5F0]"
+      >
+        {ringSound ? (
+          <Volume2 className="h-4 w-4 text-[#C9A45C]" aria-hidden="true" />
+        ) : (
+          <VolumeX className="h-4 w-4 text-[#A8B0C2]" aria-hidden="true" />
+        )}
+        <span>Ring sound: {ringSound ? 'On' : 'Off'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => void handleTestRing()}
+        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#C9A45C]/45 px-4 py-1.5 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
+      >
+        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Test ring</span>
+      </button>
+    </div>
+  );
 
   return (
     <AnimatePresence>
@@ -257,7 +339,7 @@ export function ReminderModal() {
 
             {/* Subscribed Success State */}
             {reminderPrefs?.subscribed ? (
-              <div className="mt-6 space-y-5 rounded-2xl border border-[#C9A45C]/35 bg-[#070B14]/75 p-6">
+              <div className="mt-6 space-y-4 rounded-2xl border border-[#C9A45C]/35 bg-[#070B14]/75 p-6">
                 <div className="flex items-start gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#C9A45C] text-[#070B14]">
                     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.8">
@@ -278,21 +360,27 @@ export function ReminderModal() {
                     <p className="mt-1 text-sm text-[#F7F5F0]/85">
                       Timing: <strong>{formatLeadLabel(reminderPrefs.leadMinutes)}</strong> for{' '}
                       {reminderPrefs.serviceIds.length} selected{' '}
-                      {reminderPrefs.serviceIds.length === 1 ? 'service' : 'services'}.
+                      {reminderPrefs.serviceIds.length === 1 ? 'service' : 'services'} (Africa/Lagos).
                     </p>
                     {!reminderPrefs.providerConnected && (
-                      <p className="mt-2 text-xs leading-relaxed text-[#A8B0C2]">
-                        Alerts are being set up for closed-browser delivery. Currently, local
-                        reminders fire while this site or installed app is open (plus when you
-                        return or refocus the tab) once real service times are published.
+                      <p className="mt-2 text-xs leading-relaxed text-[#E2C685]">
+                        Alerts are being set up for exact closed-app delivery. Reminders are saved
+                        in IndexedDB and fire while this app is open or revisited within 5 minutes.
                       </p>
                     )}
                   </div>
                 </div>
 
+                {ringControls}
+
+                <p className="text-[11px] leading-relaxed text-[#A8B0C2]">
+                  When the app is closed, your phone plays its own notification sound. Turn the
+                  volume up and allow notifications for this app.
+                </p>
+
                 {!liveStatus.hasRealSchedule && (
                   <p className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs text-[#E2C685]">
-                    Available once service times are published. You can send a test alert below.
+                    Available once service times are published.
                   </p>
                 )}
 
@@ -303,6 +391,14 @@ export function ReminderModal() {
                     className="min-h-[44px] rounded-full border border-[#C9A45C]/50 px-5 py-2 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
                   >
                     Send me a test alert
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestInOneMinute()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C9A45C]/50 px-5 py-2 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
+                  >
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Test in 1 minute</span>
                   </button>
                   <button
                     type="button"
@@ -395,6 +491,9 @@ export function ReminderModal() {
                   </div>
                 </div>
 
+                {/* Ring sound toggle & Test ring */}
+                {ringControls}
+
                 {/* 3. Required consent checkbox (unticked by default) */}
                 <div className="rounded-2xl border border-[#C9A45C]/25 bg-[#070B14]/65 p-4">
                   <label className="flex cursor-pointer items-start gap-3 text-xs leading-relaxed text-[#F7F5F0]/90">
@@ -410,8 +509,8 @@ export function ReminderModal() {
                     </span>
                   </label>
                   <p className="mt-2 pl-7 text-[11px] text-[#A8B0C2]">
-                    Privacy: Your preferences stay on this device and you can turn alerts off
-                    anytime.
+                    When the app is closed, your phone plays its own notification sound. Turn
+                    the volume up and allow notifications for this app.
                   </p>
                 </div>
 
@@ -431,8 +530,8 @@ export function ReminderModal() {
 
                 {!providerConfigured && (
                   <p className="text-xs leading-relaxed text-[#E2C685]/90">
-                    Reminders work right now while this site or installed app is open,
-                    along with instant test alerts, calendar alarms, and WhatsApp updates.
+                    Alerts are being set up for closed-app delivery. Reminders are stored on this
+                    device and ring while this app is open.
                   </p>
                 )}
 
@@ -459,6 +558,14 @@ export function ReminderModal() {
                     className="min-h-[48px] rounded-full border border-[#C9A45C]/45 px-5 py-3 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
                   >
                     Send me a test alert
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestInOneMinute()}
+                    className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full border border-[#C9A45C]/45 px-5 py-3 text-xs font-semibold text-[#E2C685] hover:bg-[#C9A45C]/15"
+                  >
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Test in 1 minute</span>
                   </button>
                 </div>
 

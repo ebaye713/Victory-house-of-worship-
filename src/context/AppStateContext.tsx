@@ -4,24 +4,48 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { serviceSchedule, type SubscribeInterestId } from '../data/content';
 import { computeLiveStatus, type LiveStatusInfo } from '../lib/liveUtils';
 import {
-  hasAlertFired,
   isPushProviderConfigured,
   loadReminderPrefs,
+  loadReminderPrefsAsync,
   markAlertFired,
+  hasAlertFiredAsync,
   registerSiteServiceWorker,
   showServiceNotification,
   type ReminderPreferences,
 } from '../lib/pushAdapter';
+import {
+  deleteStoredReminder,
+  getAllStoredReminders,
+  putStoredReminder,
+  replaceRecurringReminders,
+  type StoredReminderRecord,
+} from '../lib/remindersDb';
+import {
+  buildEphemeralReminderRecord,
+  buildRecurringReminderRecords,
+  LATE_ALERT_GRACE_MS,
+  MAX_TIMEOUT_MS,
+} from '../lib/reminderScheduler';
+import { startRingingLoop, stopRinging } from '../lib/ringAudio';
 import { useToast } from '../components/ui/Toast';
+
+export interface RingingAlertState {
+  id: string;
+  serviceId: string;
+  title: string;
+  ringSound: boolean;
+}
 
 interface AppStateContextValue {
   liveStatus: LiveStatusInfo;
+  liveTriggeredByAlert: boolean;
   nowMs: number;
   reminderModalOpen: boolean;
   openReminderModal: (preselectServiceId?: string) => void;
@@ -32,6 +56,15 @@ interface AppStateContextValue {
   providerConfigured: boolean;
   activeAlertBanner: { title: string; serviceId: string; targetId: 'live' | 'services' } | null;
   dismissAlertBanner: () => void;
+  ringingAlert: RingingAlertState | null;
+  joinLiveFromAlert: () => void;
+  snoozeRingingAlert: () => void;
+  stopRingingAlert: () => void;
+  scheduleTestInOneMinute: (
+    serviceId: string,
+    title: string,
+    ringSound: boolean,
+  ) => Promise<void>;
   subscribePreselect: SubscribeInterestId | null;
   requestSubscribeWithInterest: (interest: SubscribeInterestId) => void;
   clearSubscribePreselect: () => void;
@@ -54,8 +87,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     serviceId: string;
     targetId: 'live' | 'services';
   } | null>(null);
+  const [ringingAlert, setRingingAlert] = useState<RingingAlertState | null>(null);
+  const [liveTriggeredByAlert, setLiveTriggeredByAlert] = useState(false);
   const [subscribePreselect, setSubscribePreselect] =
     useState<SubscribeInterestId | null>(null);
+
+  const timersRef = useRef<number[]>([]);
+  const checkRemindersRef = useRef<() => Promise<void>>(async () => undefined);
 
   const providerConfigured = isPushProviderConfigured();
 
@@ -69,100 +107,238 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const clearScheduledTimers = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  }, []);
+
+  const triggerAlertNow = useCallback(
+    (record: StoredReminderRecord) => {
+      markAlertFired(record.occurrenceKey);
+      setLiveTriggeredByAlert(true);
+      setActiveAlertBanner({
+        title: `${record.title} is starting.`,
+        serviceId: record.serviceId,
+        targetId: 'live',
+      });
+      setRingingAlert({
+        id: record.id,
+        serviceId: record.serviceId,
+        title: record.title,
+        ringSound: record.ringSound,
+      });
+      startRingingLoop({
+        soundEnabled: record.ringSound,
+        onAutoStop: () => {
+          // Audio stops at 30s; overlay stays so user can still tap Join Live or Stop
+        },
+      });
+      void showServiceNotification(
+        record.title,
+        record.leadMinutes,
+        true,
+        record.occurrenceKey,
+      );
+      if (record.isTest || record.isSnooze) {
+        void deleteStoredReminder(record.id);
+      }
+    },
+    [],
+  );
+
+  const syncAndCheckReminders = useCallback(async () => {
+    clearScheduledTimers();
+
+    // Refresh recurring records if user is subscribed
+    const activePrefs = await loadReminderPrefsAsync();
+    if (activePrefs?.subscribed && activePrefs.serviceIds.length > 0) {
+      const recurring = buildRecurringReminderRecords(
+        serviceSchedule,
+        activePrefs.serviceIds,
+        activePrefs.leadMinutes,
+        activePrefs.ringSound ?? true,
+      );
+      await replaceRecurringReminders(recurring);
+    }
+
+    const stored = await getAllStoredReminders();
+    if (!stored.length) return;
+
+    const now = Date.now();
+    for (const record of stored) {
+      const alreadyFired = await hasAlertFiredAsync(record.occurrenceKey);
+      if (alreadyFired) {
+        if (record.isTest || record.isSnooze) {
+          await deleteStoredReminder(record.id);
+        }
+        continue;
+      }
+
+      const lateness = now - record.nextTriggerMs;
+      if (lateness >= 0 && lateness < LATE_ALERT_GRACE_MS) {
+        triggerAlertNow(record);
+        continue;
+      }
+
+      if (lateness >= LATE_ALERT_GRACE_MS) {
+        if (record.isTest || record.isSnooze) {
+          await deleteStoredReminder(record.id);
+        }
+        continue;
+      }
+
+      // Future reminder: schedule exact setTimeout (capped at 32-bit timer max)
+      const delay = record.nextTriggerMs - now;
+      if (delay > 0) {
+        const safeDelay = Math.min(delay, MAX_TIMEOUT_MS);
+        const timerId = window.setTimeout(() => {
+          void checkRemindersRef.current();
+        }, safeDelay);
+        timersRef.current.push(timerId);
+      }
+    }
+  }, [clearScheduledTimers, triggerAlertNow]);
+
+  useEffect(() => {
+    checkRemindersRef.current = syncAndCheckReminders;
+  }, [syncAndCheckReminders]);
+
+  // Service worker registration + incoming notification click messages
   useEffect(() => {
     if (import.meta.env.PROD) {
       void registerSiteServiceWorker();
-      return;
+    } else {
+      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => undefined);
+      }
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        window.caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
+          .catch(() => undefined);
+      }
     }
-    // In development, clear any stale service worker so fresh edits always load
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .getRegistrations()
-        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-        .catch(() => undefined);
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const onSwMessage = (event: MessageEvent) => {
+        if (event.data?.type === 'OPEN_LIVE_SECTION') {
+          setLiveTriggeredByAlert(true);
+          scrollToSection('live');
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      };
     }
-    if (typeof window !== 'undefined' && 'caches' in window) {
-      window.caches
-        .keys()
-        .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
-        .catch(() => undefined);
-    }
+    return undefined;
+  }, [scrollToSection]);
+
+  // Hydrate prefs from IndexedDB on startup
+  useEffect(() => {
+    let active = true;
+    void loadReminderPrefsAsync().then((loaded) => {
+      if (active && loaded) setReminderPrefsState(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Re-check reminders on start, prefs change, visibilitychange, focus, and online
+  useEffect(() => {
+    void syncAndCheckReminders();
+
+    const recheck = () => {
+      setNowMs(Date.now());
+      void syncAndCheckReminders();
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.serviceWorker?.controller
+      ) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CHECK_REMINDERS' });
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') recheck();
+    };
+
+    window.addEventListener('focus', recheck);
+    window.addEventListener('online', recheck);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearScheduledTimers();
+      window.removeEventListener('focus', recheck);
+      window.removeEventListener('online', recheck);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [reminderPrefs, syncAndCheckReminders, clearScheduledTimers]);
+
+  // Clean up audio loop on unmount
+  useEffect(() => {
+    return () => stopRinging();
   }, []);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
-
-    const onFocus = () => setNowMs(Date.now());
-    window.addEventListener('focus', onFocus);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
+    return () => window.clearInterval(interval);
   }, []);
 
   const liveStatus = useMemo(() => computeLiveStatus(nowMs), [nowMs]);
 
-  // Trigger honest in-site + local notification ONLY when real schedule windows match
-  useEffect(() => {
-    if (!liveStatus.hasRealSchedule) return;
-    const todayKey = new Date(nowMs).toISOString().slice(0, 10);
+  const stopRingingAlert = useCallback(() => {
+    stopRinging();
+    setRingingAlert(null);
+  }, []);
 
-    if (liveStatus.activeService) {
-      const svc = liveStatus.activeService;
-      const dedupeKey = `live-window-${svc.id}-${todayKey}`;
-      if (!hasAlertFired(dedupeKey)) {
-        markAlertFired(dedupeKey);
-        setActiveAlertBanner({
-          title: `${svc.title} is live now.`,
-          serviceId: svc.id,
-          targetId: 'live',
-        });
-        showToast('Service is live right now. Join inside our site.', 'info');
-        if (reminderPrefs?.subscribed && reminderPrefs.serviceIds.includes(svc.id)) {
-          void showServiceNotification(svc.title, 0, true, dedupeKey);
-        }
-      }
-      return;
-    }
+  const joinLiveFromAlert = useCallback(() => {
+    stopRinging();
+    setRingingAlert(null);
+    setLiveTriggeredByAlert(true);
+    setActiveAlertBanner(null);
+    scrollToSection('live');
+  }, [scrollToSection]);
 
-    if (
-      reminderPrefs?.subscribed &&
-      liveStatus.nextService &&
-      liveStatus.nextServiceStartMs
-    ) {
-      const svc = liveStatus.nextService;
-      if (!reminderPrefs.serviceIds.includes(svc.id)) return;
-      const leadMs = reminderPrefs.leadMinutes * 60 * 1000;
-      const remaining = liveStatus.nextServiceStartMs - nowMs;
-      if (remaining > 0 && remaining <= leadMs) {
-        const dedupeKey = `lead-${svc.id}-${reminderPrefs.leadMinutes}-${todayKey}`;
-        if (!hasAlertFired(dedupeKey)) {
-          markAlertFired(dedupeKey);
-          setActiveAlertBanner({
-            title: `${svc.title} starts soon.`,
-            serviceId: svc.id,
-            targetId: 'services',
-          });
-          void showServiceNotification(
-            svc.title,
-            reminderPrefs.leadMinutes,
-            false,
-            dedupeKey,
-          );
-        }
-      }
-    }
-  }, [
-    liveStatus.hasRealSchedule,
-    liveStatus.activeService,
-    liveStatus.nextService,
-    liveStatus.nextServiceStartMs,
-    nowMs,
-    reminderPrefs,
-    showToast,
-  ]);
+  const snoozeRingingAlert = useCallback(() => {
+    if (!ringingAlert) return;
+    const current = ringingAlert;
+    stopRinging();
+    setRingingAlert(null);
+    const snoozeRecord = buildEphemeralReminderRecord({
+      kind: 'snooze',
+      serviceId: current.serviceId,
+      title: current.title,
+      delayMs: 5 * 60 * 1000,
+      ringSound: current.ringSound,
+    });
+    void putStoredReminder(snoozeRecord).then(() => syncAndCheckReminders());
+    showToast('Snoozed for 5 minutes.', 'info');
+  }, [ringingAlert, syncAndCheckReminders, showToast]);
+
+  const scheduleTestInOneMinute = useCallback(
+    async (serviceId: string, title: string, ringSound: boolean) => {
+      const testRecord = buildEphemeralReminderRecord({
+        kind: 'test',
+        serviceId,
+        title,
+        delayMs: 60 * 1000,
+        ringSound,
+      });
+      await putStoredReminder(testRecord);
+      await syncAndCheckReminders();
+      showToast('Test alert scheduled — it will fire in 1 minute.');
+    },
+    [syncAndCheckReminders, showToast],
+  );
 
   const openReminderModal = useCallback((serviceId?: string) => {
     setPreselectedServiceId(serviceId ?? serviceSchedule[0]?.id ?? null);
@@ -182,7 +358,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setSubscribePreselect(interest);
       setReminderModalOpen(false);
       window.setTimeout(() => {
-        scrollToSection('subscribe');
+        scrollToSection('contact');
       }, 120);
     },
     [scrollToSection],
@@ -195,6 +371,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppStateContextValue>(
     () => ({
       liveStatus,
+      liveTriggeredByAlert,
       nowMs,
       reminderModalOpen,
       openReminderModal,
@@ -205,6 +382,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       providerConfigured,
       activeAlertBanner,
       dismissAlertBanner,
+      ringingAlert,
+      joinLiveFromAlert,
+      snoozeRingingAlert,
+      stopRingingAlert,
+      scheduleTestInOneMinute,
       subscribePreselect,
       requestSubscribeWithInterest,
       clearSubscribePreselect,
@@ -212,6 +394,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }),
     [
       liveStatus,
+      liveTriggeredByAlert,
       nowMs,
       reminderModalOpen,
       openReminderModal,
@@ -221,6 +404,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       providerConfigured,
       activeAlertBanner,
       dismissAlertBanner,
+      ringingAlert,
+      joinLiveFromAlert,
+      snoozeRingingAlert,
+      stopRingingAlert,
+      scheduleTestInOneMinute,
       subscribePreselect,
       requestSubscribeWithInterest,
       clearSubscribePreselect,
